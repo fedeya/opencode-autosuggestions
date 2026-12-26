@@ -23,8 +23,15 @@ import {
 } from "./models"
 import { resolveOptions } from "./options"
 import { createOverlay } from "./overlay"
-import { completionPrompt, followUpPrompt } from "./prompts"
-import { fitSuggestion, isCompletable, parseCompletion, parseFollowUp, splitNextWord } from "./text"
+import { completionPrompt, followUpPrompt, SESSION_FOLLOW_UP_PROMPT } from "./prompts"
+import {
+  fitSuggestion,
+  isCompletable,
+  parseCompletion,
+  parseFollowUp,
+  parseSessionFollowUp,
+  splitNextWord,
+} from "./text"
 import { formatTranscript, lastAssistantModel } from "./transcript"
 import { endedCleanly } from "./turn"
 import { localDate, recordCall, type SuggestionKind, type UsageLog, usageReport } from "./usage"
@@ -164,6 +171,28 @@ export default Plugin.define({
       followUpCalls.clear()
     }
 
+    const predictInSession = async (sessionID: string, signal: AbortSignal) => {
+      const model = sessionModel(sessionID)
+      const prompt = SESSION_FOLLOW_UP_PROMPT
+      const result = await context.client.session.generate({ sessionID, prompt }, { signal }).catch((error) => {
+        if (!signal.aborted) throw error
+        return undefined
+      })
+      if (model) {
+        void updateUsage((draft) => {
+          recordCall(draft, {
+            date: localDate(),
+            model,
+            kind: "followUp",
+            prompt,
+            reply: result?.text,
+            reported: result,
+          })
+        })
+      }
+      return result && parseSessionFollowUp(result.text)
+    }
+
     /** `automatic` is a follow-up after a turn; those are skipped when a suggestion makes no sense. */
     const requestFollowUp = async (sessionID: string, automatic: boolean) => {
       cancelFollowUp(sessionID)
@@ -175,13 +204,27 @@ export default Plugin.define({
         const messages = context.data.session.message.list(sessionID) ?? []
         if (automatic && !endedCleanly(messages)) return log("no follow-up: the turn did not end normally")
         if (automatic && waitingOnUser(sessionID)) return log("no follow-up: waiting on the user already")
-        const conversation = formatTranscript(messages, { ...options, directory: locationOf(sessionID).directory })
-        if (!conversation || call.signal.aborted) return
-        const raw = await generateText(followUpPrompt(conversation), sessionID, call.signal, "followUp")
-        if (raw === undefined || call.signal.aborted) return
-        const text = parseFollowUp(raw)
-        if (text) followUps.set(sessionID, { text, dismissed: false })
-        else log(`no follow-up in reply: ${JSON.stringify(raw)}`)
+        if (call.signal.aborted || !messages.length) return
+        let text: string | undefined
+        if (options.sessionFollowUps) {
+          text = await predictInSession(sessionID, call.signal)
+        } else {
+          const conversation = formatTranscript(messages, { ...options, directory: locationOf(sessionID).directory })
+          if (!conversation) return
+          const raw = await generateText(followUpPrompt(conversation), sessionID, call.signal, "followUp")
+          if (raw !== undefined) text = parseFollowUp(raw)
+        }
+        if (!text || call.signal.aborted || (automatic && waitingOnUser(sessionID))) return
+        followUps.set(sessionID, { text, dismissed: false })
+        // A session prediction can arrive after the user has started typing.
+        if (
+          options.sessionFollowUps &&
+          sessionID === currentSessionID() &&
+          sessionID === promptSession &&
+          !completion()
+        ) {
+          continueFollowUp(promptText)
+        }
       } catch (error) {
         log("follow-up failed:", error)
       } finally {
@@ -193,6 +236,7 @@ export default Plugin.define({
 
     const [completion, setCompletion] = createSignal<Completion>()
     let promptText = ""
+    let promptSession = currentSessionID()
     let completionTimer: ReturnType<typeof setTimeout> | undefined
     let completionCall: AbortController | undefined
 
@@ -204,7 +248,7 @@ export default Plugin.define({
 
     const visibleCompletion = (editor: PromptEditor | undefined) => {
       const current = completion()
-      if (!current || !settings.enabled || !editor) return
+      if (!current || !settings.enabled || !editor || promptSession !== currentSessionID()) return
       return editor.plainText === current.base && isCursorAtEnd(editor) ? current : undefined
     }
 
@@ -232,6 +276,15 @@ export default Plugin.define({
       }
     }
 
+    const continueFollowUp = (text: string) => {
+      if (!autocompleteOn() || !isCompletable(text, options.sessionFollowUps ? 1 : undefined)) return false
+      const followUp = visibleFollowUp()
+      if (!followUp || followUp.text.length <= text.length || !followUp.text.startsWith(text)) return false
+      cancelCompletion()
+      setCompletion({ base: text, rest: followUp.text.slice(text.length) })
+      return true
+    }
+
     const onPromptChange = (text: string) => {
       cancelCompletion()
       const current = completion()
@@ -244,14 +297,7 @@ export default Plugin.define({
         }
       }
       setCompletion(undefined)
-      if (!settings.enabled || !autocompleteOn() || !isCompletable(text)) return
-      // Typing the start of the follow-up completes it without a model call.
-      const sessionID = currentSessionID()
-      const followUp = sessionID ? followUps.get(sessionID) : undefined
-      if (followUp && followUp.text.length > text.length && followUp.text.startsWith(text)) {
-        setCompletion({ base: text, rest: followUp.text.slice(text.length) })
-        return
-      }
+      if (!settings.enabled || !autocompleteOn() || continueFollowUp(text) || !isCompletable(text)) return
       completionTimer = setTimeout(() => void requestCompletion(text), options.autocompleteDelay)
     }
 
@@ -328,6 +374,12 @@ export default Plugin.define({
 
     const tick = () => {
       const editor = focusedPrompt(context.renderer)
+      if (promptSession !== currentSessionID()) {
+        promptSession = currentSessionID()
+        cancelCompletion()
+        setCompletion(undefined)
+        promptText = ""
+      }
       if (editor && editor.plainText !== promptText) {
         promptText = editor.plainText
         onPromptChange(promptText)
@@ -341,6 +393,10 @@ export default Plugin.define({
 
     const unsubscribes = [
       context.data.on("session.execution.started", (event) => {
+        if (promptSession === event.data.sessionID) {
+          cancelCompletion()
+          setCompletion(undefined)
+        }
         cancelFollowUp(event.data.sessionID)
         followUps.delete(event.data.sessionID)
       }),
@@ -435,7 +491,7 @@ export default Plugin.define({
             const available = await availableModels(sessionID)
             const auto = pickModels(available, AUTO, sessionModel(sessionID))[0]
             const value = await context.ui.dialog.select({
-              title: "Suggestion model",
+              title: options.sessionFollowUps ? "Autocomplete model" : "Suggestion model",
               current: modelChoice(),
               options: [
                 { title: "Auto", value: AUTO, description: auto ? `now ${modelLabel(auto, available)}` : undefined },
@@ -453,7 +509,9 @@ export default Plugin.define({
             })
             working.clear()
             const picked = available.find((model) => `${model.providerID}/${model.id}` === value)
-            toast(`Suggestions use ${value === AUTO ? "Auto" : (picked?.name ?? value)}`)
+            toast(
+              `${options.sessionFollowUps ? "Autocomplete uses" : "Suggestions use"} ${value === AUTO ? "Auto" : (picked?.name ?? value)}`,
+            )
           },
         },
         {

@@ -1,6 +1,5 @@
-// An estimate of what suggestions cost. OpenCode's generate API returns only text, without token counts, so tokens
-// are estimated from text length and priced with the model's list price. Subscriptions have no price: only calls and
-// tokens are counted for them.
+// session.generate reports usage directly. Standalone calls only return text.
+import type { SessionGenerateOutput } from "@opencode/client"
 
 import type { ModelOption, ModelRef } from "./models"
 
@@ -32,6 +31,7 @@ export interface Call {
   /** The reply, or undefined when the call was cancelled. */
   readonly reply?: string
   readonly price?: ModelOption["cost"]
+  readonly reported?: Pick<SessionGenerateOutput, "tokens" | "cost">
 }
 
 export function estimateTokens(text: string) {
@@ -45,8 +45,9 @@ export function localDate(time = new Date()) {
 
 /** Adds a call to the log, and drops days older than three months. Mutates `log`, as a store update does. */
 export function recordCall(log: UsageLog, call: Call) {
-  const inputTokens = estimateTokens(call.prompt)
-  const outputTokens = call.reply === undefined ? 0 : estimateTokens(call.reply)
+  const tokens = call.reported?.tokens
+  const inputTokens = tokens ? tokens.input + tokens.cache.read + tokens.cache.write : estimateTokens(call.prompt)
+  const outputTokens = tokens ? tokens.output + tokens.reasoning : estimateTokens(call.reply ?? "")
   const tier = call.price?.[0]
   const model = `${call.model.providerID}/${call.model.id}`
   const day = log.days[call.date] ?? {}
@@ -59,7 +60,8 @@ export function recordCall(log: UsageLog, call: Call) {
   if (call.reply === undefined) counts.cancelled += 1
   counts.inputTokens += inputTokens
   counts.outputTokens += outputTokens
-  if (tier) counts.cost = (counts.cost ?? 0) + (inputTokens * tier.input + outputTokens * tier.output) / 1_000_000
+  if (call.reported) counts.cost = (counts.cost ?? 0) + call.reported.cost
+  else if (tier) counts.cost = (counts.cost ?? 0) + (inputTokens * tier.input + outputTokens * tier.output) / 1_000_000
   const dates = Object.keys(log.days).sort()
   for (const date of dates.slice(0, Math.max(0, dates.length - KEEP_DAYS))) delete log.days[date]
 }

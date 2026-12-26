@@ -2,6 +2,9 @@
 // - Completions ask for the whole message instead of only the missing part: it keeps word boundaries intact.
 // - The examples are not taken from the eval cases, so the eval still measures something.
 
+// session.generate already has the conversation, including the most recent answer.
+export const SESSION_FOLLOW_UP_PROMPT = `Predict what the user would type next in their language and style. Return only their message in fewer than 20 words, or nothing if there is no clear next step. Ignore automated messages. Do not use tools.`
+
 const FOLLOW_UP_INSTRUCTIONS = `You suggest the next message a developer will send to their AI coding agent. It is shown as ghost text they can accept with Tab.
 Read the conversation and write the single most likely next message from the USER.
 

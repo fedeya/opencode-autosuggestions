@@ -5,6 +5,7 @@ export interface Options {
   /** `provider/model`, optionally `#variant`; undefined means Auto. */
   readonly model?: string
   readonly followUps: boolean
+  readonly sessionFollowUps: boolean
   readonly autocomplete: boolean
   readonly autocompleteDelay: number
   readonly acceptKey: string
@@ -18,6 +19,7 @@ export interface Options {
 export const DEFAULT_OPTIONS: Options = {
   enabled: true,
   followUps: true,
+  sessionFollowUps: true,
   autocomplete: true,
   autocompleteDelay: 600,
   acceptKey: "tab",
@@ -42,6 +44,7 @@ export function resolveOptions(raw: Readonly<Record<string, unknown>> | undefine
     enabled: boolean("enabled"),
     model: typeof value.model === "string" && value.model ? value.model : undefined,
     followUps: boolean("followUps"),
+    sessionFollowUps: boolean("sessionFollowUps"),
     autocomplete: boolean("autocomplete"),
     autocompleteDelay: number("autocompleteDelay"),
     acceptKey: string("acceptKey"),

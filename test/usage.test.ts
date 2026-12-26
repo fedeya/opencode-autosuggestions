@@ -122,3 +122,22 @@ describe("formatting", () => {
     expect(formatCost({ ...base, cost: 0.42, unpriced: true })).toBe("$0.42 + sub")
   })
 })
+
+test("session generation uses reported usage including cached and reasoning tokens", () => {
+  const log: UsageLog = { days: {} }
+  recordCall(log, {
+    date: "2026-11-17",
+    model: luna,
+    kind: "followUp",
+    prompt: "predict",
+    reply: "commit it",
+    reported: { tokens: { input: 70, output: 10, reasoning: 5, cache: { read: 400, write: 30 } }, cost: 0.032 },
+  })
+  expect(log.days["2026-11-17"]?.["openai/gpt-6-luna"]?.followUp).toEqual({
+    calls: 1,
+    cancelled: 0,
+    inputTokens: 500,
+    outputTokens: 15,
+    cost: 0.032,
+  })
+})
