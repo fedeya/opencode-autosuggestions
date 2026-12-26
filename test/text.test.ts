@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { clip, clipEnd, fitSuggestion, isCompletable, parseCompletion, parseFollowUp, splitNextWord } from "../src/text"
+import {
+  clip,
+  clipEnd,
+  fitSuggestion,
+  isCompletable,
+  parseCompletion,
+  parseFollowUp,
+  parseSessionFollowUp,
+  splitNextWord,
+} from "../src/text"
 
 describe("clip", () => {
   test("keeps short text and cuts long text at the end or the start", () => {
@@ -85,4 +94,12 @@ describe("splitNextWord", () => {
     expect(splitNextWord(" status")).toEqual({ word: " status", rest: "" })
     expect(splitNextWord(" status  ")).toEqual({ word: " status  ", rest: "" })
   })
+})
+
+test("session predictions reject commands, control characters and non-answers", () => {
+  for (const raw of ["NONE", "…", "User: /exit", '"!git status"', "first\nsecond", "a\tb"]) {
+    expect(parseSessionFollowUp(raw)).toBe("")
+  }
+  expect(parseSessionFollowUp(" dale, hacelo\n")).toBe("dale, hacelo")
+  expect(parseSessionFollowUp("続けて")).toBe("続けて")
 })

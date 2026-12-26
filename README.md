@@ -4,7 +4,7 @@ Copilot-style prompt autosuggestions for the [OpenCode](https://opencode.ai) TUI
 
 ![opencode-autosuggestions demo: autocomplete while typing, then follow-up suggestions after each turn](https://raw.githubusercontent.com/fedeya/opencode-autosuggestions/main/assets/demo.gif)
 
-- **Follow-ups:** when a turn finishes, a cheap model reads the last few messages and suggests what you will probably
+- **Follow-ups:** when a turn finishes, OpenCode uses the session model and context to suggest what you will probably
   type next, as ghost text in the empty prompt.
 - **Autocomplete:** pause while typing and it suggests how to finish your message, right after the cursor.
 
@@ -34,8 +34,15 @@ Built and tested with OpenCode 2.3. It is a TUI-only plugin, so add it to `~/.co
 
 ## Models
 
-By default the plugin picks a model on its own (**Auto**), using only the provider of your current session, so it never
-calls an account you are not already using:
+Follow-ups use OpenCode's `session.generate` by default, including **Suggest follow-up now**. This leaves the
+conversation unchanged. OpenCode counts the tokens and cost toward the session. Long sessions can cost more
+and take longer. To use the autocomplete model with a shorter transcript instead, set `"sessionFollowUps": false`.
+
+If you start typing the predicted message, the plugin can complete it from the first matching character,
+even if the session prediction arrives after you started typing. Other drafts use a separate autocomplete
+model after a pause.
+
+For autocomplete, **Auto** picks a model from your current session's provider in this order.
 
 1. The cheapest priced model from that provider (for Anthropic, Claude Haiku).
 2. Otherwise a model whose name says it is small (`mini`, `nano`, `flash`, `haiku`, `lite`, ...).
@@ -51,7 +58,7 @@ All under "Autosuggestions" in the command palette (`Ctrl+P`):
 
 | Command                      | What it does                                                         |
 | ---------------------------- | -------------------------------------------------------------------- |
-| Choose suggestion model      | Auto, or any model you have                                          |
+| Choose suggestion model      | Choose the model for autocomplete and standalone follow-ups          |
 | Toggle autosuggestions       | Turns the plugin on or off                                           |
 | Toggle follow-up suggestions | Turns only the suggestion after each turn on or off                  |
 | Toggle autocomplete          | Turns only the completions while typing on or off                    |
@@ -81,13 +88,14 @@ Pass options with the object form in `cli.json`:
 | `enabled`           | `true`                         | `false` disables the plugin entirely                                                          |
 | `model`             | `"auto"`                       | `provider/model`, optionally `#variant` (e.g. `openai/gpt-6-luna#low`)                        |
 | `followUps`         | `true`                         | Suggest the next prompt after each turn                                                       |
+| `sessionFollowUps`  | `true`                         | Use the session context and model for follow-ups                                              |
 | `autocomplete`      | `true`                         | Completions while typing                                                                      |
 | `autocompleteDelay` | `600`                          | Milliseconds of pause before asking for a completion                                          |
 | `acceptKey`         | `"tab"`                        | Key that accepts a suggestion                                                                 |
 | `acceptWordKey`     | `"alt+right,alt+f,ctrl+right"` | Keys that accept the next word of a suggestion, separated by commas                           |
 | `dismissKey`        | `"escape"`                     | Key that dismisses a suggestion                                                               |
-| `maxMessages`       | `8`                            | Recent messages sent as context for follow-up suggestions                                     |
-| `maxChars`          | `6000`                         | Character cap for that context                                                                |
+| `maxMessages`       | `8`                            | Recent messages for follow-ups when `sessionFollowUps` is off                                 |
+| `maxChars`          | `6000`                         | Character cap for standalone calls                                                            |
 | `debug`             | `false`                        | Writes failed suggestion calls to `opencode-autosuggestions.log` in the system temp directory |
 
 A model picked from the palette overrides the `model` option. Setting `followUps` or `autocomplete` to `false` in
@@ -95,14 +103,15 @@ A model picked from the palette overrides the `model` option. Setting `followUps
 
 ## Cost
 
-Each suggestion is one short model call: one per finished turn, and one per pause while typing. A call is cancelled as
+The plugin makes one call per eligible turn and another after a typing pause if it cannot reuse a prediction.
+A call is cancelled as
 soon as its result is no longer needed, for example when you keep typing or send a new prompt. To make fewer calls,
 turn either one off with `"followUps": false` or `"autocomplete": false`, or from the command palette.
 
 **Show suggestion usage** in the command palette shows how many calls the plugin made, their tokens, and their cost,
-for today, the last 7 days, and in total, per model. OpenCode does not report token counts for these calls, so they
+for today, the last 7 days, and in total, per model. Completed session predictions use the usage reported by OpenCode. For standalone calls, tokens
 are estimated from text length (about 4 characters per token) and priced at the model's list price. Subscriptions
-have no price, so only calls and tokens are shown for them. Cancelled calls count the prompt they sent. The last 90
+have no price, so only calls and tokens are shown for them. Cancelled calls count only the explicit prompt, excluding any session history. The last 90
 days are kept.
 
 ## How it works

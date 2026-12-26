@@ -15,13 +15,8 @@ export function clipEnd(text: string, max: number) {
 }
 
 /** Whether a prompt can be autocompleted. Slash commands, shell commands, and `@` mentions belong to OpenCode. */
-export function isCompletable(text: string) {
-  return (
-    text.trim().length >= MIN_COMPLETION_INPUT &&
-    !text.startsWith("/") &&
-    !text.startsWith("!") &&
-    !/(^|\s)@\S*$/.test(text)
-  )
+export function isCompletable(text: string, minimum = MIN_COMPLETION_INPUT) {
+  return text.trim().length >= minimum && !text.startsWith("/") && !text.startsWith("!") && !/(^|\s)@\S*$/.test(text)
 }
 
 /** The follow-up from the model's reply, or "" when it has none. */
@@ -38,6 +33,14 @@ export function parseFollowUp(raw: string) {
     .trim()
   if (!text || /^none\.?$/i.test(text)) return ""
   return text.length > MAX_FOLLOW_UP_CHARS ? "" : text
+}
+
+/** Session replies must be a single message safe to insert into the prompt. */
+export function parseSessionFollowUp(raw: string) {
+  const line = raw.trim()
+  if (/\p{Cc}/u.test(line)) return ""
+  const text = parseFollowUp(line)
+  return /^[!/]/.test(text) || !/[\p{L}\p{N}]/u.test(text) ? "" : text
 }
 
 /**

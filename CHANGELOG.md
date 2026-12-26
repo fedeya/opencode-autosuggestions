@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Follow-ups now use OpenCode's `session.generate` by default. This predicts your next message with the current
+  session's model and context, without adding a message to the conversation. Long sessions can cost more.
+  Set `"sessionFollowUps": false` to keep using the selected suggestion model and a shorter transcript.
+- Start typing the predicted message and autocomplete picks it up from the first matching character, even when
+  the prediction arrives after you start typing. Other drafts still use your selected autocomplete model.
+- **Show suggestion usage** now includes the token counts and cost OpenCode reports for completed session predictions.
+  Standalone calls still use estimates.
+
 ## 0.1.7
 
 - New **Show suggestion usage** command: a dialog with the calls, tokens, and cost of suggestions for today, the last

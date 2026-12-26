@@ -70,7 +70,9 @@ export function UsageDialog(props: { context: Plugin.Context; report: UsageRepor
         </For>
       </box>
 
-      <text fg={theme.text.faint}>{`Estimated: about ${CHARS_PER_TOKEN} characters per token, at list prices.`}</text>
+      <text
+        fg={theme.text.faint}
+      >{`Standalone calls estimated at ~${CHARS_PER_TOKEN} characters per token, at list prices.`}</text>
     </box>
   )
 }
